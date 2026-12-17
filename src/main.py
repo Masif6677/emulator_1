@@ -5,9 +5,12 @@ import os
 import sys
 from typing import Callable, Dict, List, Optional
 
-DEFAULT_VFS_NAME = "default_vfs"
+from src.commands import build_commands
+from src.vfs import VFSError, VirtualFileSystem
+
 COMMENT_PREFIX = "#"
 EXIT_SUCCESS = 0
+EXIT_ERROR = 1
 
 
 def parse_input(raw_line: str) -> List[str]:
@@ -16,24 +19,6 @@ def parse_input(raw_line: str) -> List[str]:
     if not stripped or stripped.startswith(COMMENT_PREFIX):
         return []
     return stripped.split()
-
-
-def cmd_ls(args: List[str]) -> str:
-    """Заглушка команды ls."""
-    return f"ls {' '.join(args)}".strip()
-
-
-def cmd_cd(args: List[str]) -> str:
-    """Заглушка команды cd."""
-    return f"cd {' '.join(args)}".strip()
-
-
-def build_commands() -> Dict[str, Callable[[List[str]], str]]:
-    """Формирует словарь доступных команд эмулятора."""
-    return {
-        "ls": cmd_ls,
-        "cd": cmd_cd,
-    }
 
 
 def execute_line(
@@ -52,7 +37,7 @@ def execute_line(
         print(f"Ошибка: неизвестная команда '{command}'")
         return True
     output = handler(args)
-    if output:
+    if output is not None and output != "":
         print(output)
     return True
 
@@ -119,16 +104,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Точка входа в приложение."""
     args = parse_args(argv)
     print_config(args.vfs, args.script)
-    vfs_name = (
-        os.path.basename(os.path.normpath(args.vfs))
-        if args.vfs
-        else DEFAULT_VFS_NAME
-    )
-    commands = build_commands()
+    vfs = VirtualFileSystem()
+    if args.vfs:
+        try:
+            vfs.load_from_directory(args.vfs)
+        except VFSError as err:
+            print(f"Ошибка загрузки VFS: {err}")
+            return EXIT_ERROR
+    commands = build_commands(vfs)
     if args.script:
-        if not run_script(args.script, vfs_name, commands):
+        if not run_script(args.script, vfs.name, commands):
             return EXIT_SUCCESS
-    run_repl(vfs_name, commands)
+    run_repl(vfs.name, commands)
     return EXIT_SUCCESS
 
 
