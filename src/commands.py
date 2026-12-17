@@ -3,14 +3,14 @@
 import os
 from typing import Callable, Dict, List
 
-from src.vfs import ROOT_PATH, VFSError, VirtualFileSystem
+from src.vfs import ROOT_PATH, VFSError, VFSNode, VirtualFileSystem
 
 NO_ARGS = 0
 ONE_ARG = 1
+TWO_ARGS = 2
 DEFAULT_HEAD_LINES = 10
 FIRST_INDEX = 0
 SECOND_INDEX = 1
-TWO_ARGS = 2
 
 
 def _read_text_file(vfs: VirtualFileSystem, path: str) -> str:
@@ -21,6 +21,18 @@ def _read_text_file(vfs: VirtualFileSystem, path: str) -> str:
     if node.is_dir:
         raise VFSError(f"'{path}' является директорией")
     return node.content.decode("utf-8", errors="replace")
+
+
+def _clone_node(node: VFSNode, new_name: str) -> VFSNode:
+    """Создает глубокую копию узла VFS."""
+    clone = VFSNode(
+        name=new_name,
+        is_dir=node.is_dir,
+        content=bytes(node.content),
+    )
+    for child_name, child in node.children.items():
+        clone.children[child_name] = _clone_node(child, child_name)
+    return clone
 
 
 def _cmd_ls(vfs: VirtualFileSystem, args: List[str]) -> str:
@@ -83,6 +95,37 @@ def _cmd_head(vfs: VirtualFileSystem, args: List[str]) -> str:
     return "\n".join(text.splitlines()[:count])
 
 
+def _cmd_rm(vfs: VirtualFileSystem, args: List[str]) -> str:
+    """Удаляет файл или директорию из VFS в памяти."""
+    if len(args) != ONE_ARG:
+        return "rm: использование: rm <путь>"
+    target = args[FIRST_INDEX]
+    parent, name = vfs.split_parent(target)
+    if parent is None or not parent.is_dir or name not in parent.children:
+        return f"rm: не удалось удалить '{target}': нет такого файла"
+    del parent.children[name]
+    return ""
+
+
+def _cmd_cp(vfs: VirtualFileSystem, args: List[str]) -> str:
+    """Копирует файл или директорию внутри VFS в памяти."""
+    if len(args) != TWO_ARGS:
+        return "cp: использование: cp <источник> <назначение>"
+    src_path, dst_path = args[FIRST_INDEX], args[SECOND_INDEX]
+    src_node = vfs.get_node(src_path)
+    if src_node is None:
+        return f"cp: источник не найден: '{src_path}'"
+    dst_node = vfs.get_node(dst_path)
+    if dst_node is not None and dst_node.is_dir:
+        dst_node.children[src_node.name] = _clone_node(src_node, src_node.name)
+        return ""
+    parent, name = vfs.split_parent(dst_path)
+    if parent is None or not parent.is_dir:
+        return f"cp: директория назначения не найдена: '{dst_path}'"
+    parent.children[name] = _clone_node(src_node, name)
+    return ""
+
+
 def _cmd_vfs_save(vfs: VirtualFileSystem, args: List[str]) -> str:
     """Сохраняет текущую VFS в указанную директорию на диске."""
     if len(args) != ONE_ARG:
@@ -105,5 +148,7 @@ def build_commands(
         "rev": lambda args: _cmd_rev(vfs, args),
         "clear": lambda args: _cmd_clear(vfs, args),
         "head": lambda args: _cmd_head(vfs, args),
+        "rm": lambda args: _cmd_rm(vfs, args),
+        "cp": lambda args: _cmd_cp(vfs, args),
         "vfs-save": lambda args: _cmd_vfs_save(vfs, args),
     }
